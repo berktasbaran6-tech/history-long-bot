@@ -1,0 +1,114 @@
+name: Upload Ready Documentary Artifact
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "GitHub Actions run ID containing the ready documentary artifact"
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Download ready documentary artifact
+        uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ github.event.inputs.run_id }}
+          name: documentary-${{ github.event.inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ready_artifact
+
+      - name: Install Python packages
+        run: pip install google-api-python-client google-auth google-auth-oauthlib pydantic
+
+      - name: Upload documentary to YouTube NOW (public)
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+        run: |
+          python -u - <<'PY'
+          import json
+          from datetime import datetime, timezone
+          from pathlib import Path
+          import config
+          from src import uploader
+
+          root = Path("ready_artifact")
+          videos = list(root.rglob("final.mp4"))
+          if not videos:
+              raise RuntimeError(f"final.mp4 not found in {list(root.rglob('*'))}")
+          video = videos[0]
+          work_dir = video.parent
+          thumb = work_dir / "thumbnail.jpg"
+          script_file = work_dir / "script.json"
+          script = json.loads(script_file.read_text(encoding="utf-8"))
+
+          sources_lines = []
+          if script.get("sources"):
+              sources_lines = ["\n📚 HISTORICAL SOURCES & ARCHIVAL REFERENCES:"]
+              for s in script["sources"]:
+                  sources_lines.append(f"• {s}")
+          sources_text = "\n".join(sources_lines)
+
+          description = (
+              f"{script['description']}\n\n"
+              f"{sources_text}\n\n"
+              f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+              f"🏛️ Welcome to UNTOLD HISTORIES — uncovering the dark secrets, lost civilizations, bizarre trials, "
+              f"and forgotten truths of world history through in-depth documentary storytelling.\n\n"
+              f"🔔 Subscribe for daily historical investigations and documentary deep dives.\n"
+              f"💬 What part of this story surprised you the most? Share your thoughts in the comments below!\n"
+              f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n"
+              f"#history #documentary #ancienthistory #untoldhistory #medievalhistory #worldhistory #darkhistory"
+          )
+
+          yt = uploader.build_youtube()
+          video_id = uploader.upload(
+              yt,
+              video,
+              script["title"],
+              description,
+              script.get("tags", []),
+              publish_at=None,
+          )
+          print(f"UPLOADED_URL=https://youtube.com/watch?v={video_id}")
+          print(f"UPLOADED_TITLE={script['title']}")
+          if thumb.exists():
+              uploader.set_thumbnail(yt, video_id, thumb)
+
+          # Record in data/history.json so topic is not repeated
+          hist_path = config.HISTORY_FILE
+          hist_path.parent.mkdir(parents=True, exist_ok=True)
+          history = json.loads(hist_path.read_text(encoding="utf-8")) if hist_path.exists() else []
+          history.append({
+              "date": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+              "topic": script.get("subject_name", script["title"]),
+              "title": script["title"],
+              "video_id": video_id,
+              "short_id": None,
+              "publish_at": None,
+          })
+          hist_path.write_text(json.dumps(history, indent=2, ensure_ascii=False), encoding="utf-8")
+          PY
+
+      - name: Save history
+        run: |
+          git config user.name "history-bot"
+          git config user.email "history-bot@users.noreply.github.com"
+          git add data/history.json || true
+          git commit -m "history: uploaded ready documentary $(date -u +%F)" || echo "nothing to commit"
+          git push || true
