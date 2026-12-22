@@ -8,6 +8,9 @@ on:
       dry_run:
         description: "Build video without uploading (1 = yes)"
         default: "0"
+      publish_now:
+        description: "Publish immediately as public instead of scheduling (1 = yes)"
+        default: "0"
 
 permissions:
   contents: write
@@ -38,6 +41,7 @@ jobs:
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
           DRY_RUN: ${{ github.event.inputs.dry_run || '0' }}
+          PUBLISH_NOW: ${{ github.event.inputs.publish_now || '0' }}
         run: python -u main.py
 
       - name: Keep videos for review (3 days)
