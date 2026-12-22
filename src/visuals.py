@@ -147,8 +147,18 @@ def fetch_media(wikimedia_query: str, pexels_query: str, work_dir: Path, idx: in
             return pix
 
     # 4. Final emergency fallback: museum medieval oil painting (Never modern photos!)
-    emergency = _fetch_wikimedia("medieval oil painting historical", work_dir, idx)
-    if emergency:
-        return emergency, "image"
+    for fallback_q in ("medieval oil painting historical", "classical oil painting history", "ancient engraving illustration"):
+        emergency = _fetch_wikimedia(fallback_q, work_dir, idx)
+        if emergency:
+            return emergency, "image"
 
-    raise RuntimeError(f"Could not find authentic historical media for scene {idx} ('{wikimedia_query}')")
+    # 5. Reuse a previously downloaded image from this documentary if available
+    existing = sorted(p for p in work_dir.glob("media_*.jpg") if p.stat().st_size > 10000)
+    if existing:
+        return existing[-1], "image"
+
+    # 6. Last resort: generate a dark atmospheric parchment canvas so the render never crashes
+    from PIL import Image
+    canvas = work_dir / f"media_{idx}.jpg"
+    Image.new("RGB", (1920, 1080), (18, 16, 22)).save(canvas, "JPEG", quality=90)
+    return canvas, "image"
